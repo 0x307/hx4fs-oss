@@ -1,10 +1,11 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use hx4fs_oss::{
-    DEFAULT_FILES_ORIGIN, DEFAULT_PURPOSE, Hx4fsError, fetch_recipient_key, generate_keypair,
-    load_grant, open_dir, seal_dir, share_dir, share_dir_with_key, write_keypair,
+    DEFAULT_FILES_ORIGIN, DEFAULT_PURPOSE, Hx4fsError, check_fingerprint, fetch_recipient_key,
+    generate_keypair, load_grant, load_public_key, open_dir, public_key_fingerprint, seal_dir,
+    share_dir_with_key, write_keypair,
 };
 
 #[derive(Parser)]
@@ -45,29 +46,11 @@ enum Commands {
         recipient_sk: PathBuf,
     },
     /// Wrap the folder key to another ML-KEM-1024 recipient
-    Share {
-        #[arg(long = "in")]
-        input: PathBuf,
+    Share(ShareArgs),
+    /// Print the fingerprint of a public-key file
+    Fingerprint {
         #[arg(long)]
-        owner_sk: PathBuf,
-        /// Local recipient public-key file. Optional when a directory lookup is used.
-        #[arg(long)]
-        recipient_pk: Option<PathBuf>,
-        /// Directory key id on files.hx4.io
-        #[arg(long)]
-        recipient_key_id: Option<String>,
-        /// Directory handle on files.hx4.io
-        #[arg(long)]
-        recipient_handle: Option<String>,
-        /// File-session grant for directory lookup
-        #[arg(long)]
-        grant_file: Option<PathBuf>,
-        /// Directory purpose for handle lookup
-        #[arg(long, default_value = DEFAULT_PURPOSE)]
-        purpose: String,
-        /// Directory origin
-        #[arg(long, default_value = DEFAULT_FILES_ORIGIN)]
-        files_origin: String,
+        pk: PathBuf,
     },
     /// Mount a sealed folder through Linux FUSE
     Mount {
@@ -89,6 +72,35 @@ enum Commands {
         #[arg(long)]
         roff: bool,
     },
+}
+
+#[derive(Args)]
+struct ShareArgs {
+    #[arg(long = "in")]
+    input: PathBuf,
+    #[arg(long)]
+    owner_sk: PathBuf,
+    /// Local recipient public-key file. Optional when a directory lookup is used.
+    #[arg(long)]
+    recipient_pk: Option<PathBuf>,
+    /// Directory key id on files.hx4.io
+    #[arg(long)]
+    recipient_key_id: Option<String>,
+    /// Directory handle on files.hx4.io
+    #[arg(long)]
+    recipient_handle: Option<String>,
+    /// Fingerprint the recipient gave you; required with a directory lookup
+    #[arg(long)]
+    recipient_fingerprint: Option<String>,
+    /// File-session grant for directory lookup
+    #[arg(long)]
+    grant_file: Option<PathBuf>,
+    /// Directory purpose for handle lookup
+    #[arg(long, default_value = DEFAULT_PURPOSE)]
+    purpose: String,
+    /// Directory origin
+    #[arg(long, default_value = DEFAULT_FILES_ORIGIN)]
+    files_origin: String,
 }
 
 fn main() -> ExitCode {
@@ -118,25 +130,10 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             out,
             recipient_sk,
         } => open_dir(&input, &out, &recipient_sk)?,
-        Commands::Share {
-            input,
-            owner_sk,
-            recipient_pk,
-            recipient_key_id,
-            recipient_handle,
-            grant_file,
-            purpose,
-            files_origin,
-        } => share_cmd(
-            &input,
-            &owner_sk,
-            recipient_pk.as_deref(),
-            recipient_key_id.as_deref(),
-            recipient_handle.as_deref(),
-            grant_file.as_deref(),
-            &purpose,
-            &files_origin,
-        )?,
+        Commands::Share(args) => share_cmd(&args)?,
+        Commands::Fingerprint { pk } => {
+            println!("{}", public_key_fingerprint(&load_public_key(&pk)?));
+        }
         Commands::Mount {
             input,
             mount,
@@ -181,11 +178,14 @@ Open a sealed folder.
 .B share --in DIR.qobjdir --owner-sk FILE --recipient-pk FILE
 Wrap the folder key to another recipient.
 .TP
-.B share --in DIR.qobjdir --owner-sk FILE --recipient-key-id ID --grant-file FILE
-Look up a recipient ML-KEM-1024 public key on files.hx4.io, then wrap the folder key.
+.B share --in DIR.qobjdir --owner-sk FILE --recipient-key-id ID --recipient-fingerprint FP --grant-file FILE
+Look up a recipient ML-KEM-1024 public key on files.hx4.io, check it against the fingerprint the recipient gave you, then wrap the folder key.
 .TP
-.B share --in DIR.qobjdir --owner-sk FILE --recipient-handle NAME --grant-file FILE
-Look up a listed directory handle on files.hx4.io, then wrap the folder key.
+.B share --in DIR.qobjdir --owner-sk FILE --recipient-handle NAME --recipient-fingerprint FP --grant-file FILE
+Look up a listed directory handle on files.hx4.io, check the fingerprint, then wrap the folder key.
+.TP
+.B fingerprint --pk FILE
+Print the fingerprint of a public-key file, to give to someone who will share with you.
 .TP
 .B mount --in DIR.qobjdir --mount PATH --recipient-sk FILE
 Mount a sealed folder on Linux through FUSE.
@@ -198,32 +198,30 @@ Host filesystems remain FAT, NTFS, or Linux.
     );
 }
 
-fn share_cmd(
-    input: &std::path::Path,
-    owner_sk: &std::path::Path,
-    recipient_pk: Option<&std::path::Path>,
-    recipient_key_id: Option<&str>,
-    recipient_handle: Option<&str>,
-    grant_file: Option<&std::path::Path>,
-    purpose: &str,
-    files_origin: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let named = recipient_key_id.is_some() as u8 + recipient_handle.is_some() as u8;
-    match (recipient_pk, named) {
-        (Some(pk), 0) => share_dir(input, owner_sk, pk)?,
+fn share_cmd(args: &ShareArgs) -> Result<(), Box<dyn std::error::Error>> {
+    let named = args.recipient_key_id.is_some() as u8 + args.recipient_handle.is_some() as u8;
+    match (&args.recipient_pk, named) {
+        (Some(path), 0) => {
+            let pk = load_public_key(path)?;
+            if args.recipient_fingerprint.is_some() {
+                check_fingerprint(&pk, args.recipient_fingerprint.as_deref())?;
+            }
+            share_dir_with_key(&args.input, &args.owner_sk, &pk)?;
+        }
         (None, 1) => {
-            let grant_file = grant_file.ok_or_else(|| {
+            let grant_file = args.grant_file.as_deref().ok_or_else(|| {
                 Hx4fsError::InvalidInput("named directory lookup requires --grant-file".into())
             })?;
             let grant = load_grant(grant_file)?;
             let pk = fetch_recipient_key(
-                files_origin,
+                &args.files_origin,
                 &grant,
-                recipient_key_id,
-                recipient_handle,
-                purpose,
+                args.recipient_key_id.as_deref(),
+                args.recipient_handle.as_deref(),
+                &args.purpose,
             )?;
-            share_dir_with_key(input, owner_sk, &pk)?;
+            check_fingerprint(&pk, args.recipient_fingerprint.as_deref())?;
+            share_dir_with_key(&args.input, &args.owner_sk, &pk)?;
         }
         _ => {
             return Err(Hx4fsError::InvalidInput(

@@ -8,9 +8,10 @@ use std::time::Duration;
 
 use pqc_kem::types::KemPublicKey;
 use serde::Deserialize;
+use url::{Host, Url};
 
 use crate::error::{Hx4fsError, Result};
-use crate::keys::public_key_from_bytes;
+use crate::keys::{public_key_fingerprint, public_key_from_bytes};
 
 pub const DEFAULT_FILES_ORIGIN: &str = "https://files.hx4.io";
 pub const DEFAULT_PURPOSE: &str = "hx4g-file-v1";
@@ -19,6 +20,7 @@ const VOL_PURPOSE: &str = "hx4fs-vol-v1";
 #[derive(Debug, Deserialize)]
 struct DirectoryRecord {
     qkey_pub_hex: String,
+    qkey_fingerprint: Option<String>,
     status: Option<String>,
     purpose: Option<String>,
 }
@@ -46,15 +48,7 @@ pub fn fetch_recipient_key(
             "purpose must be hx4g-file-v1 or hx4fs-vol-v1".into(),
         ));
     }
-    let origin = origin.trim_end_matches('/');
-    if !(origin.starts_with("https://")
-        || origin.starts_with("http://127.0.0.1")
-        || origin.starts_with("http://localhost"))
-    {
-        return Err(Hx4fsError::InvalidInput(
-            "files origin must be https, or loopback http for tests".into(),
-        ));
-    }
+    let origin = check_origin(origin)?;
     let url = match (key_id, handle) {
         (Some(id), None) => {
             validate_token(id, "key_id")?;
@@ -72,6 +66,8 @@ pub fn fetch_recipient_key(
     };
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(15))
+        // A redirect would leave the origin checked above.
+        .redirects(0)
         .build();
     let response = agent
         .get(&url)
@@ -105,7 +101,43 @@ pub fn fetch_recipient_key(
     }
     let bytes = hex::decode(record.qkey_pub_hex.trim())
         .map_err(|_| Hx4fsError::InvalidInput("directory qkey_pub_hex is not valid hex".into()))?;
-    public_key_from_bytes(bytes)
+    let key = public_key_from_bytes(bytes)?;
+    if let Some(claimed) = record.qkey_fingerprint.as_deref()
+        && claimed != public_key_fingerprint(&key)
+    {
+        return Err(Hx4fsError::InvalidInput(
+            "directory fingerprint does not match the key it returned".into(),
+        ));
+    }
+    Ok(key)
+}
+
+/// The grant is a bearer secret, so plain http is allowed only to this machine.
+/// The host is parsed: a text prefix also matches names such as
+/// `localhost.example.com`.
+fn check_origin(origin: &str) -> Result<String> {
+    let invalid = || {
+        Hx4fsError::InvalidInput(
+            "files origin must be https://HOST[:PORT], or http on a loopback address".into(),
+        )
+    };
+    let url = Url::parse(origin).map_err(|_| invalid())?;
+    let loopback = match url.host() {
+        Some(Host::Domain(name)) => name == "localhost",
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    };
+    let bare = url.username().is_empty()
+        && url.password().is_none()
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none();
+    let scheme_ok = url.scheme() == "https" || (url.scheme() == "http" && loopback);
+    if !(bare && scheme_ok) {
+        return Err(invalid());
+    }
+    Ok(url.origin().ascii_serialization())
 }
 
 fn validate_token(value: &str, label: &str) -> Result<()> {
