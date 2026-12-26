@@ -24,12 +24,16 @@ hx4fs-oss keygen --out-pk owner.pk --out-sk owner.sk
 hx4fs-oss seal   --in DIR --out DIR.qobjdir --recipient-pk owner.pk
 hx4fs-oss open   --in DIR.qobjdir --out DIR --recipient-sk owner.sk
 hx4fs-oss share  --in DIR.qobjdir --owner-sk owner.sk --recipient-pk other.pk
+hx4fs-oss share  --in DIR.qobjdir --owner-sk owner.sk --recipient-key-id KEY --grant-file grant.txt
+hx4fs-oss share  --in DIR.qobjdir --owner-sk owner.sk --recipient-handle NAME --grant-file grant.txt
 hx4fs-oss mount  --in DIR.qobjdir --mount PATH --recipient-sk owner.sk
 hx4fs-oss umount --mount PATH
 hx4fs-oss man --roff
 ```
 
 A drop without Linux FUSE `mount` is a developer drop, not the user release.
+
+Share still works with a local recipient public-key file. Named lookup through live `https://files.hx4.io` is optional and needs a file-session grant.
 
 ## License
 

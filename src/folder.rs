@@ -399,11 +399,15 @@ pub fn open_dir(input: &Path, output: &Path, recipient_sk: &Path) -> Result<()> 
 }
 
 pub fn share_dir(input: &Path, owner_sk: &Path, recipient_pk: &Path) -> Result<()> {
+    let pk = load_public_key(recipient_pk)?;
+    share_dir_with_key(input, owner_sk, &pk)
+}
+
+pub fn share_dir_with_key(input: &Path, owner_sk: &Path, pk: &KemPublicKey) -> Result<()> {
     let keypair = load_secret_key(owner_sk)?;
     let mut header = read_header(input)?;
     let folder_kek = unwrap_folder_kek(&keypair, &header)?;
-    let pk = load_public_key(recipient_pk)?;
-    let new_wraps = wrap_folder_kek(&folder_kek, &[("shared", &pk)])?;
+    let new_wraps = wrap_folder_kek(&folder_kek, &[("shared", pk)])?;
     header.wraps.extend(new_wraps);
     write_header(input, &header)?;
     Ok(())

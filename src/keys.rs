@@ -54,6 +54,17 @@ fn restrict_secret_key_permissions(path: &Path) -> Result<()> {
 
 pub fn load_public_key(path: &Path) -> Result<KemPublicKey> {
     let bytes = read_key_bytes(path, ML_KEM_1024_PK_BYTES)?;
+    public_key_from_bytes(bytes)
+}
+
+pub fn public_key_from_bytes(bytes: Vec<u8>) -> Result<KemPublicKey> {
+    if bytes.len() != ML_KEM_1024_PK_BYTES {
+        return Err(Hx4fsError::InvalidInput(format!(
+            "ML-KEM-1024 public key must be {} bytes, got {}",
+            ML_KEM_1024_PK_BYTES,
+            bytes.len()
+        )));
+    }
     Ok(KemPublicKey::new(KemAlgorithm::MlKem1024, bytes))
 }
 

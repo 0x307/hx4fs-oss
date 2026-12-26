@@ -2,7 +2,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use hx4fs_oss::{Hx4fsError, generate_keypair, open_dir, seal_dir, share_dir, write_keypair};
+use hx4fs_oss::{
+    DEFAULT_FILES_ORIGIN, DEFAULT_PURPOSE, Hx4fsError, fetch_recipient_key, generate_keypair,
+    load_grant, open_dir, seal_dir, share_dir, share_dir_with_key, write_keypair,
+};
 
 #[derive(Parser)]
 #[command(
@@ -47,8 +50,24 @@ enum Commands {
         input: PathBuf,
         #[arg(long)]
         owner_sk: PathBuf,
+        /// Local recipient public-key file. Optional when a directory lookup is used.
         #[arg(long)]
-        recipient_pk: PathBuf,
+        recipient_pk: Option<PathBuf>,
+        /// Directory key id on files.hx4.io
+        #[arg(long)]
+        recipient_key_id: Option<String>,
+        /// Directory handle on files.hx4.io
+        #[arg(long)]
+        recipient_handle: Option<String>,
+        /// File-session grant for directory lookup
+        #[arg(long)]
+        grant_file: Option<PathBuf>,
+        /// Directory purpose for handle lookup
+        #[arg(long, default_value = DEFAULT_PURPOSE)]
+        purpose: String,
+        /// Directory origin
+        #[arg(long, default_value = DEFAULT_FILES_ORIGIN)]
+        files_origin: String,
     },
     /// Mount a sealed folder through Linux FUSE
     Mount {
@@ -103,7 +122,21 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             input,
             owner_sk,
             recipient_pk,
-        } => share_dir(&input, &owner_sk, &recipient_pk)?,
+            recipient_key_id,
+            recipient_handle,
+            grant_file,
+            purpose,
+            files_origin,
+        } => share_cmd(
+            &input,
+            &owner_sk,
+            recipient_pk.as_deref(),
+            recipient_key_id.as_deref(),
+            recipient_handle.as_deref(),
+            grant_file.as_deref(),
+            &purpose,
+            &files_origin,
+        )?,
         Commands::Mount {
             input,
             mount,
@@ -148,6 +181,12 @@ Open a sealed folder.
 .B share --in DIR.qobjdir --owner-sk FILE --recipient-pk FILE
 Wrap the folder key to another recipient.
 .TP
+.B share --in DIR.qobjdir --owner-sk FILE --recipient-key-id ID --grant-file FILE
+Look up a recipient ML-KEM-1024 public key on files.hx4.io, then wrap the folder key.
+.TP
+.B share --in DIR.qobjdir --owner-sk FILE --recipient-handle NAME --grant-file FILE
+Look up a listed directory handle on files.hx4.io, then wrap the folder key.
+.TP
 .B mount --in DIR.qobjdir --mount PATH --recipient-sk FILE
 Mount a sealed folder on Linux through FUSE.
 .TP
@@ -157,6 +196,44 @@ Unmount a sealed folder.
 Host filesystems remain FAT, NTFS, or Linux.
 "
     );
+}
+
+fn share_cmd(
+    input: &std::path::Path,
+    owner_sk: &std::path::Path,
+    recipient_pk: Option<&std::path::Path>,
+    recipient_key_id: Option<&str>,
+    recipient_handle: Option<&str>,
+    grant_file: Option<&std::path::Path>,
+    purpose: &str,
+    files_origin: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let named = recipient_key_id.is_some() as u8 + recipient_handle.is_some() as u8;
+    match (recipient_pk, named) {
+        (Some(pk), 0) => share_dir(input, owner_sk, pk)?,
+        (None, 1) => {
+            let grant_file = grant_file.ok_or_else(|| {
+                Hx4fsError::InvalidInput("named directory lookup requires --grant-file".into())
+            })?;
+            let grant = load_grant(grant_file)?;
+            let pk = fetch_recipient_key(
+                files_origin,
+                &grant,
+                recipient_key_id,
+                recipient_handle,
+                purpose,
+            )?;
+            share_dir_with_key(input, owner_sk, &pk)?;
+        }
+        _ => {
+            return Err(Hx4fsError::InvalidInput(
+                "share needs exactly one of --recipient-pk, --recipient-key-id, or --recipient-handle"
+                    .into(),
+            )
+            .into());
+        }
+    }
+    Ok(())
 }
 
 fn mount_cmd(
