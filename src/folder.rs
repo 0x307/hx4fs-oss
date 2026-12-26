@@ -197,30 +197,22 @@ impl UnlockedFolder {
             return Err(Hx4fsError::InvalidInput(format!("{path} is a directory")));
         }
         ensure_parent_dirs(&mut self.map, &path);
-        let object = self
-            .map
-            .entries
-            .iter()
-            .find(|e| e.path == path && e.kind == EntryKind::File)
-            .and_then(|e| e.object.clone())
-            .unwrap_or_else(|| hex::encode(sha3_256(path.as_bytes())));
+        let previous = self.object_of(&path);
+        // Seal into a new object, then repoint the map. The old object stays
+        // readable until the new map is on disk.
+        let object = new_object_id();
         let object_path = format!("obj/{object}");
         let cfg = file_config(self.epoch.key_epoch_id);
         let (_, sealed) = seal_bytes_with_epoch(&self.epoch, &object_path, plaintext, &cfg)?;
         atomic_write(&self.root.join("obj").join(&object), &sealed)?;
         upsert_file(&mut self.map, &path, &object, plaintext);
         persist_map(&self.root, &self.epoch, &self.map)?;
-        Ok(())
+        self.remove_unreferenced(previous)
     }
 
     pub fn remove_file(&mut self, path: &str) -> Result<()> {
         let path = normalize_rel_path(path)?;
-        let object = self
-            .map
-            .entries
-            .iter()
-            .find(|e| e.path == path && e.kind == EntryKind::File)
-            .and_then(|e| e.object.clone());
+        let object = self.object_of(&path);
         let before = self.map.entries.len();
         self.map
             .entries
@@ -229,11 +221,34 @@ impl UnlockedFolder {
             return Err(Hx4fsError::InvalidInput(format!("no file named {path}")));
         }
         persist_map(&self.root, &self.epoch, &self.map)?;
-        if let Some(object) = object {
-            let object_path = self.root.join("obj").join(object);
-            if object_path.exists() {
-                fs::remove_file(object_path)?;
-            }
+        self.remove_unreferenced(object)
+    }
+
+    fn object_of(&self, path: &str) -> Option<String> {
+        self.map
+            .entries
+            .iter()
+            .find(|e| e.path == path && e.kind == EntryKind::File)
+            .and_then(|e| e.object.clone())
+    }
+
+    /// Delete an object file unless a map entry still points at it. Folders
+    /// written by 0.1.0 can hold two entries that share one object.
+    fn remove_unreferenced(&self, object: Option<String>) -> Result<()> {
+        let Some(object) = object else {
+            return Ok(());
+        };
+        if self
+            .map
+            .entries
+            .iter()
+            .any(|e| e.object.as_ref() == Some(&object))
+        {
+            return Ok(());
+        }
+        let object_path = self.root.join("obj").join(object);
+        if object_path.exists() {
+            fs::remove_file(object_path)?;
         }
         Ok(())
     }
@@ -251,6 +266,7 @@ impl UnlockedFolder {
             .find(|e| e.path == from)
             .map(|e| e.kind)
             .ok_or_else(|| Hx4fsError::InvalidInput(format!("no entry named {from}")))?;
+        let mut replaced = None;
         if let Some(dest_kind) = self
             .map
             .entries
@@ -260,7 +276,12 @@ impl UnlockedFolder {
         {
             match (from_kind, dest_kind) {
                 (EntryKind::File, EntryKind::File) => {
-                    self.remove_file(&to)?;
+                    // Drop the old target in the same map write as the rename,
+                    // so a crash leaves either the old file or the new one.
+                    replaced = self.object_of(&to);
+                    self.map
+                        .entries
+                        .retain(|e| !(e.path == to && e.kind == EntryKind::File));
                 }
                 (EntryKind::Dir, EntryKind::Dir) => {
                     if self
@@ -294,7 +315,7 @@ impl UnlockedFolder {
             return Err(Hx4fsError::InvalidInput(format!("no entry named {from}")));
         }
         persist_map(&self.root, &self.epoch, &self.map)?;
-        Ok(())
+        self.remove_unreferenced(replaced)
     }
 
     pub fn flush(&self) -> Result<()> {
@@ -432,6 +453,12 @@ pub fn unlock_folder(input: &Path, recipient_sk: &Path) -> Result<UnlockedFolder
     })
 }
 
+/// Object ids are random, never derived from the path: a renamed file keeps its
+/// object, so a path-derived id would collide when the old name is reused.
+fn new_object_id() -> String {
+    hex::encode(pqc_qobj::random_bytes::<32>())
+}
+
 fn file_config(key_epoch_id: [u8; 32]) -> QobjConfig {
     QobjConfig::hx4fs_file(key_epoch_id)
 }
@@ -481,7 +508,7 @@ fn walk_and_seal(
             walk_and_seal(root, &path, output, epoch, map)?;
         } else if meta.is_file() {
             let plaintext = fs::read(&path)?;
-            let object = hex::encode(sha3_256(rel.as_bytes()));
+            let object = new_object_id();
             let object_path = format!("obj/{object}");
             let cfg = file_config(epoch.key_epoch_id);
             let (_, sealed) = seal_bytes_with_epoch(epoch, &object_path, &plaintext, &cfg)?;

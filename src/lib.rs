@@ -1,7 +1,6 @@
 #![forbid(unsafe_code)]
 
 //! Apache-2.0 Hx4FS folder tool. Seals a host directory into QOBJ objects.
-//! This crate does not link `axion-slate`.
 
 pub mod error;
 pub mod folder;

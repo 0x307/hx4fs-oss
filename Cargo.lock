@@ -951,7 +951,8 @@ dependencies = [
 [[package]]
 name = "pqc-qobj"
 version = "0.2.5"
-source = "git+https://github.com/0x307/pqc-qobj.git?rev=3a52f9f7159ad22b52f004c6c0be12318b65387a#3a52f9f7159ad22b52f004c6c0be12318b65387a"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2def385f7a4c519588a7eda3d44b2d620f86f0d5c6cb6d8c115e765b9d190f08"
 dependencies = [
  "aes-gcm",
  "chacha20poly1305",
