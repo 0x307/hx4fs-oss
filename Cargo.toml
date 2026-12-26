@@ -1,0 +1,32 @@
+[package]
+name = "hx4fs-oss"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "Apache-2.0"
+authors = ["0x307 Security Engineering"]
+repository = "https://github.com/0x307/hx4fs-oss"
+description = "Apache-2.0 Hx4FS folder tool: seal, open, share, and Linux FUSE mount on pqc-qobj. Does not link axion-slate."
+readme = "README.md"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+hex = "0.4"
+pqc-kem = { version = "0.4.0", default-features = false, features = ["std", "ml-kem", "pure-aead-wrap"] }
+pqc-qobj = { git = "https://github.com/0x307/pqc-qobj.git", rev = "3a52f9f7159ad22b52f004c6c0be12318b65387a" }
+rand = { version = "0.8", features = ["std_rng", "getrandom"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+zeroize = { version = "1", features = ["derive"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+fuser = "0.23"
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "hx4fs-oss"
+path = "src/main.rs"

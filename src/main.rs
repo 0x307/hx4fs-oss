@@ -1,0 +1,193 @@
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+use hx4fs_oss::{Hx4fsError, generate_keypair, open_dir, seal_dir, share_dir, write_keypair};
+
+#[derive(Parser)]
+#[command(
+    name = "hx4fs-oss",
+    about = "Seal, open, share, and mount an Hx4FS OSS folder"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Generate an ML-KEM-1024 recipient keypair
+    Keygen {
+        #[arg(long)]
+        out_pk: PathBuf,
+        #[arg(long)]
+        out_sk: PathBuf,
+    },
+    /// Seal a host directory
+    Seal {
+        #[arg(long = "in")]
+        input: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        recipient_pk: PathBuf,
+    },
+    /// Open a sealed folder to a host directory
+    Open {
+        #[arg(long = "in")]
+        input: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        recipient_sk: PathBuf,
+    },
+    /// Wrap the folder key to another ML-KEM-1024 recipient
+    Share {
+        #[arg(long = "in")]
+        input: PathBuf,
+        #[arg(long)]
+        owner_sk: PathBuf,
+        #[arg(long)]
+        recipient_pk: PathBuf,
+    },
+    /// Mount a sealed folder through Linux FUSE
+    Mount {
+        #[arg(long = "in")]
+        input: PathBuf,
+        #[arg(long)]
+        mount: PathBuf,
+        #[arg(long)]
+        recipient_sk: PathBuf,
+    },
+    /// Unmount a previously mounted folder
+    Umount {
+        #[arg(long)]
+        mount: PathBuf,
+    },
+    /// Print the man page
+    Man {
+        /// Emit roff for man(1)
+        #[arg(long)]
+        roff: bool,
+    },
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("{err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
+    match cli.command {
+        Commands::Keygen { out_pk, out_sk } => {
+            let keypair = generate_keypair()?;
+            write_keypair(&out_pk, &out_sk, &keypair)?;
+        }
+        Commands::Seal {
+            input,
+            out,
+            recipient_pk,
+        } => seal_dir(&input, &out, &recipient_pk)?,
+        Commands::Open {
+            input,
+            out,
+            recipient_sk,
+        } => open_dir(&input, &out, &recipient_sk)?,
+        Commands::Share {
+            input,
+            owner_sk,
+            recipient_pk,
+        } => share_dir(&input, &owner_sk, &recipient_pk)?,
+        Commands::Mount {
+            input,
+            mount,
+            recipient_sk,
+        } => mount_cmd(&input, &mount, &recipient_sk)?,
+        Commands::Umount { mount } => umount_cmd(&mount)?,
+        Commands::Man { roff } => {
+            if !roff {
+                return Err(Hx4fsError::InvalidInput("man requires --roff".into()).into());
+            }
+            print_man_roff();
+        }
+    }
+    Ok(())
+}
+
+fn print_man_roff() {
+    print!(
+        "\
+.TH HX4FS-OSS 1
+.SH NAME
+hx4fs-oss \\- seal, open, share, and mount an Hx4FS OSS folder
+.SH SYNOPSIS
+.B hx4fs-oss
+.I command
+.RI [ options ]
+.SH DESCRIPTION
+hx4fs-oss seals a host directory into QOBJ objects.
+It does not replace the host filesystem.
+Private keys stay in local key files.
+This Apache-2.0 tool does not link axion-slate.
+login.hx4.io is sign-in only. files.hx4.io is a public-key directory.
+fs.hx4.io is a later navigation shell, not this mount.
+.SH COMMANDS
+.TP
+.B keygen --out-pk FILE --out-sk FILE
+Generate an ML-KEM-1024 recipient keypair.
+.TP
+.B seal --in DIR --out DIR.qobjdir --recipient-pk FILE
+Seal a host directory.
+.TP
+.B open --in DIR.qobjdir --out DIR --recipient-sk FILE
+Open a sealed folder.
+.TP
+.B share --in DIR.qobjdir --owner-sk FILE --recipient-pk FILE
+Wrap the folder key to another recipient.
+.TP
+.B mount --in DIR.qobjdir --mount PATH --recipient-sk FILE
+Mount a sealed folder on Linux through FUSE.
+.TP
+.B umount --mount PATH
+Unmount a sealed folder.
+.SH SEE ALSO
+Host filesystems remain FAT, NTFS, or Linux.
+"
+    );
+}
+
+fn mount_cmd(
+    input: &std::path::Path,
+    mount: &std::path::Path,
+    recipient_sk: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "linux")]
+    {
+        hx4fs_oss::mount::mount_folder(input, mount, recipient_sk)?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (input, mount, recipient_sk);
+        Err("Linux FUSE mount is required for this command".into())
+    }
+}
+
+fn umount_cmd(mount: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "linux")]
+    {
+        hx4fs_oss::mount::umount_folder(mount)?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = mount;
+        Err("Linux FUSE umount is required for this command".into())
+    }
+}

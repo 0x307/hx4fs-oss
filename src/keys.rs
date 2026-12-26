@@ -1,0 +1,79 @@
+use std::fs;
+use std::path::Path;
+
+use pqc_kem::fips203::MlKem1024Keypair;
+use pqc_kem::types::{KemAlgorithm, KemPublicKey};
+use rand::rngs::OsRng;
+use zeroize::Zeroize;
+
+use crate::error::{Hx4fsError, Result};
+
+pub const ML_KEM_1024_PK_BYTES: usize = 1568;
+pub const ML_KEM_1024_SK_SEED_BYTES: usize = 64;
+
+pub fn generate_keypair() -> Result<MlKem1024Keypair> {
+    MlKem1024Keypair::generate(&mut OsRng).map_err(|e| Hx4fsError::Kem(e.to_string()))
+}
+
+pub fn write_keypair(pk_path: &Path, sk_path: &Path, keypair: &MlKem1024Keypair) -> Result<()> {
+    let pk = keypair.public_key();
+    fs::write(pk_path, &pk.bytes)?;
+    let sk = keypair.try_secret_key()?;
+    fs::write(sk_path, sk.as_bytes())?;
+    restrict_secret_key_permissions(sk_path)?;
+    Ok(())
+}
+
+fn restrict_secret_key_permissions(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+pub fn load_public_key(path: &Path) -> Result<KemPublicKey> {
+    let bytes = read_key_bytes(path, ML_KEM_1024_PK_BYTES)?;
+    Ok(KemPublicKey::new(KemAlgorithm::MlKem1024, bytes))
+}
+
+pub fn load_secret_key(path: &Path) -> Result<MlKem1024Keypair> {
+    let bytes = read_key_bytes(path, ML_KEM_1024_SK_SEED_BYTES)?;
+    MlKem1024Keypair::from_secret_key_bytes(&bytes).map_err(|e| Hx4fsError::Kem(e.to_string()))
+}
+
+fn read_key_bytes(path: &Path, expected_len: usize) -> Result<Vec<u8>> {
+    let raw = fs::read(path)?;
+    let bytes = if raw.len() == expected_len {
+        raw
+    } else {
+        let text = String::from_utf8(raw).map_err(|_| {
+            Hx4fsError::InvalidInput(format!(
+                "{} is not a raw {}-byte key or hex encoding",
+                path.display(),
+                expected_len
+            ))
+        })?;
+        hex::decode(text.trim()).map_err(|_| {
+            Hx4fsError::InvalidInput(format!("{} is not valid hex key material", path.display()))
+        })?
+    };
+    if bytes.len() != expected_len {
+        return Err(Hx4fsError::InvalidInput(format!(
+            "{} must be {} bytes, got {}",
+            path.display(),
+            expected_len,
+            bytes.len()
+        )));
+    }
+    Ok(bytes)
+}
+
+pub fn zeroize_file_bytes(bytes: &mut [u8]) {
+    bytes.zeroize();
+}

@@ -1,0 +1,17 @@
+#![forbid(unsafe_code)]
+
+//! Apache-2.0 Hx4FS folder tool. Seals a host directory into QOBJ objects.
+//! This crate does not link `axion-slate`.
+
+pub mod error;
+pub mod folder;
+pub mod keys;
+#[cfg(target_os = "linux")]
+pub mod mount;
+
+pub use error::{Hx4fsError, Result};
+pub use folder::{
+    FolderLock, UnlockedFolder, acquire_mount_lock, open_dir, seal_dir, share_dir, unlock_folder,
+};
+pub use folder::{children_of, entry_kind};
+pub use keys::{generate_keypair, load_public_key, load_secret_key, write_keypair};
