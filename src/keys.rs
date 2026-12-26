@@ -1,4 +1,5 @@
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::Path;
 
 use pqc_kem::fips203::MlKem1024Keypair;
@@ -19,8 +20,22 @@ pub fn write_keypair(pk_path: &Path, sk_path: &Path, keypair: &MlKem1024Keypair)
     let pk = keypair.public_key();
     fs::write(pk_path, &pk.bytes)?;
     let sk = keypair.try_secret_key()?;
-    fs::write(sk_path, sk.as_bytes())?;
-    restrict_secret_key_permissions(sk_path)?;
+    write_secret(sk_path, sk.as_bytes())
+}
+
+/// Restrict the file to its owner before any key bytes reach it.
+fn write_secret(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    restrict_secret_key_permissions(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
     Ok(())
 }
 

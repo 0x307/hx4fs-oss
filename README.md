@@ -2,7 +2,7 @@
 
 Apache-2.0 folder tool for sealing a host directory into QOBJ objects.
 
-It does not replace FAT, NTFS, or Linux. It does not link `axion-slate`. Private keys stay in local key files.
+It does not replace FAT, NTFS, or Linux. Private keys stay in local key files.
 
 Linux FUSE `mount` is part of the first user release. Windows WinFsp is later.
 
@@ -10,8 +10,6 @@ Linux FUSE `mount` is part of the first user release. Windows WinFsp is later.
 
 - Rust 1.89 or newer
 - Linux mount: `fuse3` and `/dev/fuse`
-
-`pqc-qobj` 0.2.5 is pinned from `https://github.com/0x307/pqc-qobj` at `3a52f9f7159ad22b52f004c6c0be12318b65387a` until that version is on crates.io.
 
 ## Build
 

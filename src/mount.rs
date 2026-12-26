@@ -259,7 +259,12 @@ impl Filesystem for Hx4fsMount {
                 return;
             }
         };
-        let mut current = folder.read_file(&path).unwrap_or_default();
+        // A failed read must fail the write. Treating it as an empty file would
+        // overwrite content that is still on disk.
+        let Ok(mut current) = folder.read_file(&path) else {
+            reply.error(Errno::EIO);
+            return;
+        };
         let start = offset as usize;
         if start > current.len() {
             current.resize(start, 0);
@@ -481,7 +486,10 @@ impl Filesystem for Hx4fsMount {
                     return;
                 }
             };
-            let mut current = folder.read_file(&path).unwrap_or_default();
+            let Ok(mut current) = folder.read_file(&path) else {
+                reply.error(Errno::EIO);
+                return;
+            };
             current.resize(size as usize, 0);
             if folder.write_file(&path, &current).is_err() {
                 reply.error(Errno::EIO);

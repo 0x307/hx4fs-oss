@@ -134,9 +134,6 @@ hx4fs-oss \\- seal, open, share, and mount an Hx4FS OSS folder
 hx4fs-oss seals a host directory into QOBJ objects.
 It does not replace the host filesystem.
 Private keys stay in local key files.
-This Apache-2.0 tool does not link axion-slate.
-login.hx4.io is sign-in only. files.hx4.io is a public-key directory.
-fs.hx4.io is a later navigation shell, not this mount.
 .SH COMMANDS
 .TP
 .B keygen --out-pk FILE --out-sk FILE
