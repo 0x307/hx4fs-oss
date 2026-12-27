@@ -16,4 +16,7 @@ pub use folder::{
     share_dir_with_key, unlock_folder,
 };
 pub use folder::{children_of, entry_kind};
-pub use keys::{generate_keypair, load_public_key, load_secret_key, write_keypair};
+pub use keys::{
+    check_fingerprint, generate_keypair, load_public_key, load_secret_key, public_key_fingerprint,
+    write_keypair,
+};

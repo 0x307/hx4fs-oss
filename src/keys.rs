@@ -5,6 +5,7 @@ use std::path::Path;
 use pqc_kem::fips203::MlKem1024Keypair;
 use pqc_kem::types::{KemAlgorithm, KemPublicKey};
 use rand::rngs::OsRng;
+use sha3::{Digest, Sha3_256};
 use zeroize::Zeroize;
 
 use crate::error::{Hx4fsError, Result};
@@ -66,6 +67,26 @@ pub fn public_key_from_bytes(bytes: Vec<u8>) -> Result<KemPublicKey> {
         )));
     }
     Ok(KemPublicKey::new(KemAlgorithm::MlKem1024, bytes))
+}
+
+/// `sha3-256:` plus the hex SHA3-256 of the public-key bytes, the form files.hx4.io uses.
+pub fn public_key_fingerprint(key: &KemPublicKey) -> String {
+    format!("sha3-256:{}", hex::encode(Sha3_256::digest(&key.bytes)))
+}
+
+/// Refuse a looked-up key unless it matches the fingerprint the recipient gave the caller.
+pub fn check_fingerprint(key: &KemPublicKey, expected: Option<&str>) -> Result<()> {
+    let actual = public_key_fingerprint(key);
+    match expected {
+        Some(expected) if expected.trim().eq_ignore_ascii_case(&actual) => Ok(()),
+        Some(_) => Err(Hx4fsError::InvalidInput(format!(
+            "recipient key fingerprint does not match; the directory returned {actual}"
+        ))),
+        None => Err(Hx4fsError::InvalidInput(format!(
+            "named lookup needs --recipient-fingerprint; the directory returned {actual}. \
+             Confirm it with the recipient over another channel, then run share again"
+        ))),
+    }
 }
 
 pub fn load_secret_key(path: &Path) -> Result<MlKem1024Keypair> {
