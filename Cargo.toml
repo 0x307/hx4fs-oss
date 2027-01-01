@@ -29,6 +29,7 @@ fuser = "0.23"
 libc = "0.2"
 
 [dev-dependencies]
+proptest = { version = "1.9", default-features = false, features = ["std"] }
 tempfile = "3"
 
 [[bin]]
