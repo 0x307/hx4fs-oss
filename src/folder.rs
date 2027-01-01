@@ -151,7 +151,7 @@ impl UnlockedFolder {
         if self.map.entries.iter().any(|e| e.path == path) {
             return Err(Hx4fsError::InvalidInput(format!("{path} already exists")));
         }
-        ensure_parent_dirs(&mut self.map, &path);
+        ensure_parent_dirs(&mut self.map, &path)?;
         self.map.entries.push(MapEntry {
             path,
             kind: EntryKind::Dir,
@@ -196,7 +196,7 @@ impl UnlockedFolder {
         {
             return Err(Hx4fsError::InvalidInput(format!("{path} is a directory")));
         }
-        ensure_parent_dirs(&mut self.map, &path);
+        ensure_parent_dirs(&mut self.map, &path)?;
         let previous = self.object_of(&path);
         // Seal into a new object, then repoint the map. The old object stays
         // readable until the new map is on disk.
@@ -259,6 +259,11 @@ impl UnlockedFolder {
         if from == to {
             return Ok(());
         }
+        if to.starts_with(&format!("{from}/")) {
+            return Err(Hx4fsError::InvalidInput(format!(
+                "cannot move {from} inside itself"
+            )));
+        }
         let from_kind = self
             .map
             .entries
@@ -266,6 +271,7 @@ impl UnlockedFolder {
             .find(|e| e.path == from)
             .map(|e| e.kind)
             .ok_or_else(|| Hx4fsError::InvalidInput(format!("no entry named {from}")))?;
+        ensure_parent_dirs(&mut self.map, &to)?;
         let mut replaced = None;
         if let Some(dest_kind) = self
             .map
@@ -301,7 +307,6 @@ impl UnlockedFolder {
                 }
             }
         }
-        ensure_parent_dirs(&mut self.map, &to);
         let mut found = false;
         for entry in &mut self.map.entries {
             if entry.path == from {
@@ -381,9 +386,14 @@ pub fn open_dir(input: &Path, output: &Path, recipient_sk: &Path) -> Result<()> 
         )));
     }
     let unlocked = unlock_folder(input, recipient_sk)?;
-    fs::create_dir_all(output)?;
+    // Check every name before writing anything: the folder may come from
+    // someone else.
+    let mut dests = Vec::with_capacity(unlocked.map.entries.len());
     for entry in &unlocked.map.entries {
-        let dest = output.join(path_from_rel(&entry.path));
+        dests.push(output.join(path_from_rel(&entry.path)?));
+    }
+    fs::create_dir_all(output)?;
+    for (entry, dest) in unlocked.map.entries.iter().zip(dests) {
         match entry.kind {
             EntryKind::Dir => fs::create_dir_all(&dest)?,
             EntryKind::File => {
@@ -657,16 +667,38 @@ fn normalize_rel_path(path: &str) -> Result<String> {
     Ok(parts.join("/"))
 }
 
-fn path_from_rel(path: &str) -> PathBuf {
-    path.split('/').collect()
+/// Turn a stored name into a path on this system. Every part must be a plain
+/// file name here: on Windows `C:x` would leave the output directory.
+fn path_from_rel(path: &str) -> Result<PathBuf> {
+    let mut out = PathBuf::new();
+    for part in path.split('/') {
+        let mut components = Path::new(part).components();
+        match (components.next(), components.next()) {
+            (Some(Component::Normal(_)), None) => out.push(part),
+            _ => {
+                return Err(Hx4fsError::InvalidInput(format!(
+                    "{path} is not a valid file name on this system"
+                )));
+            }
+        }
+    }
+    Ok(out)
 }
 
-fn ensure_parent_dirs(map: &mut NameMap, path: &str) {
+/// Add any missing directories above `path`. Changes nothing on error.
+fn ensure_parent_dirs(map: &mut NameMap, path: &str) -> Result<()> {
+    if let Some(file) = map
+        .entries
+        .iter()
+        .find(|e| e.kind == EntryKind::File && path.starts_with(&format!("{}/", e.path)))
+    {
+        return Err(Hx4fsError::InvalidInput(format!(
+            "{} is not a directory",
+            file.path
+        )));
+    }
     let mut current = String::new();
     let parts: Vec<&str> = path.split('/').collect();
-    if parts.len() < 2 {
-        return;
-    }
     for part in &parts[..parts.len() - 1] {
         if current.is_empty() {
             current = (*part).to_string();
@@ -683,6 +715,7 @@ fn ensure_parent_dirs(map: &mut NameMap, path: &str) {
             });
         }
     }
+    Ok(())
 }
 
 fn upsert_file(map: &mut NameMap, path: &str, object: &str, plaintext: &[u8]) {
